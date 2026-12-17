@@ -8,60 +8,42 @@ app.use(cors());
 
 const server = http.createServer(app);
 const io = new Server(server, {
-    maxHttpBufferSize: 5e6,
     cors: {
-        origin: "*",
+        origin: "*", // Επιτρέπει τη σύνδεση από οποιοδήποτε site (GitHub Pages)
         methods: ["GET", "POST"]
     }
 });
 
-// 📋 Λίστα συνδεδεμένων χρηστών (socket.id -> { userId, name, avatar, color, isAdmin })
-const connectedUsers = new Map();
-
-function broadcastUserList() {
-    const usersArray = Array.from(connectedUsers.values());
-    io.emit('user-list', usersArray);
-    io.emit('user-count', usersArray.length);
-}
+// Κρατάμε τον αριθμό των online χρηστών
+let onlineUsers = 0;
 
 io.on('connection', (socket) => {
-    console.log(`Νέα σύνδεση: ${socket.id}`);
+    // 1. Ένας νέος χρήστης συνδέθηκε! Αυξάνουμε τον μετρητή
+    onlineUsers++;
+    
+    // Στέλνουμε live τον νέο αριθμό σε ΟΛΟΥΣ τους συνδεδεμένους χρήστες
+    io.emit('user-count', onlineUsers);
+    
+    console.log(`Ένας χρήστης συνδέθηκε. Online: ${onlineUsers}`);
 
-    // 🏷️ Εγγραφή ή ενημέρωση στοιχείων χρήστη (Όνομα, Avatar, Χρώμα)
-    socket.on('register-user', (userData) => {
-        if (!userData || !userData.userId) return;
-        socket.join(userData.userId);
-        connectedUsers.set(socket.id, {
-            userId: userData.userId,
-            name: userData.name || 'Επισκέπτης',
-            avatar: userData.avatar || '🎧',
-            color: userData.color || '#00ffcc',
-            isAdmin: !!userData.isAdmin
-        });
-        broadcastUserList();
-    });
-
+    // Ακούμε για μηνύματα και τα κάνουμε broadcast σε όλους
     socket.on('send-message', (data) => {
-        // 🔒 Πριβέ μήνυμα (μόνο σε παραλήπτη & αποστολέα)
-        if (data.targetUserId && data.type !== 'ban-user') {
-            io.to(data.targetUserId).emit('receive-message', data);
-            if (data.userId && data.userId !== data.targetUserId) {
-                io.to(data.userId).emit('receive-message', data);
-            }
-            return;
-        }
-
-        // 📢 Δημόσιο μήνυμα ή εντολές διαχείρισης
         io.emit('receive-message', data);
     });
 
+    // 2. Ένας χρήστης αποσυνδέθηκε (έκλεισε τη σελίδα)
     socket.on('disconnect', () => {
-        connectedUsers.delete(socket.id);
-        broadcastUserList();
-        console.log(`Αποσύνδεση: ${socket.id}`);
+        onlineUsers--;
+        if (onlineUsers < 0) onlineUsers = 0; // Ασφάλεια για να μην πάει υπό του μηδενός
+        
+        // Ενημερώνουμε live ΟΛΟΥΣ τους υπόλοιπους για το νέο νούμερο
+        io.emit('user-count', onlineUsers);
+        
+        console.log(`Ένας χρήστης αποσυνδέθηκε. Online: ${onlineUsers}`);
     });
 });
 
+// Ο server τρέχει στη θύρα που δίνει το Render ή στην 3000 τοπικά
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
