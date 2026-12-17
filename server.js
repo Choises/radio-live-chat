@@ -8,47 +8,57 @@ app.use(cors());
 
 const server = http.createServer(app);
 const io = new Server(server, {
-    maxHttpBufferSize: 5e6, // 📸 Επιτρέπει εικόνες και GIFs έως 5MB
+    maxHttpBufferSize: 5e6,
     cors: {
         origin: "*",
         methods: ["GET", "POST"]
     }
 });
 
-let onlineUsers = 0;
+// 📋 Λίστα συνδεδεμένων χρηστών (socket.id -> { userId, name, avatar, color, isAdmin })
+const connectedUsers = new Map();
+
+function broadcastUserList() {
+    const usersArray = Array.from(connectedUsers.values());
+    io.emit('user-list', usersArray);
+    io.emit('user-count', usersArray.length);
+}
 
 io.on('connection', (socket) => {
-    onlineUsers++;
-    io.emit('user-count', onlineUsers);
-    console.log(`Ένας χρήστης συνδέθηκε. Online: ${onlineUsers}`);
+    console.log(`Νέα σύνδεση: ${socket.id}`);
 
-    // 🏷️ Κάθε χρήστης μπαίνει σε ένα δικό του ιδιωτικό "δωμάτιο" με το myUserId του
-    socket.on('register-user', (userId) => {
-        if (userId) {
-            socket.join(userId);
-        }
+    // 🏷️ Εγγραφή ή ενημέρωση στοιχείων χρήστη (Όνομα, Avatar, Χρώμα)
+    socket.on('register-user', (userData) => {
+        if (!userData || !userData.userId) return;
+        socket.join(userData.userId);
+        connectedUsers.set(socket.id, {
+            userId: userData.userId,
+            name: userData.name || 'Επισκέπτης',
+            avatar: userData.avatar || '🎧',
+            color: userData.color || '#00ffcc',
+            isAdmin: !!userData.isAdmin
+        });
+        broadcastUserList();
     });
 
     socket.on('send-message', (data) => {
-        // 🔒 ΑΝ ΕΙΝΑΙ ΠΡΙΒΕ ΜΗΝΥΜΑ (και όχι εντολή BAN):
-        // Ο server το στέλνει ΑΠΟΚΛΕΙΣΤΙΚΑ στον παραλήπτη και στον αποστολέα!
+        // 🔒 Πριβέ μήνυμα (μόνο σε παραλήπτη & αποστολέα)
         if (data.targetUserId && data.type !== 'ban-user') {
             io.to(data.targetUserId).emit('receive-message', data);
             if (data.userId && data.userId !== data.targetUserId) {
                 io.to(data.userId).emit('receive-message', data);
             }
-            return; // ⛔ Σταματάει εδώ — ΔΕΝ φεύγει ποτέ στους υπόλοιπους θεατές!
+            return;
         }
 
-        // 📢 Αν είναι δημόσιο μήνυμα (ή εντολή διαγραφής/ban), φεύγει κανονικά σε όλους
+        // 📢 Δημόσιο μήνυμα ή εντολές διαχείρισης
         io.emit('receive-message', data);
     });
 
     socket.on('disconnect', () => {
-        onlineUsers--;
-        if (onlineUsers < 0) onlineUsers = 0;
-        io.emit('user-count', onlineUsers);
-        console.log(`Ένας χρήστης αποσυνδέθηκε. Online: ${onlineUsers}`);
+        connectedUsers.delete(socket.id);
+        broadcastUserList();
+        console.log(`Αποσύνδεση: ${socket.id}`);
     });
 });
 
